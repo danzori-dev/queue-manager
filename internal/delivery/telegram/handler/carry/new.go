@@ -36,6 +36,7 @@ func (h *Handler) NewTitle(ctx *th.Context, msg telego.Message) (bool, error) {
 	}
 
 	adminID := msg.From.ID
+
 	draft, err := h.carries.BeginTitle(adminID, msg.Chat.ID)
 	if err != nil {
 		switch {
@@ -62,24 +63,7 @@ func (h *Handler) NewTitle(ctx *th.Context, msg telego.Message) (bool, error) {
 		case errors.Is(err, domain.ErrTitleTooLong):
 			return true, h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
 		default:
-			text, known := errorText(err)
-			if !known {
-				return true, err
-			}
-
-			kb := keyboard.CarryBackToSources(draft.fromID, draft.sourcesPage)
-
-			if errors.Is(err, domain.ErrCarryPosition) {
-				kb = keyboard.CarryBackToPlaces(draft.fromID, keyboard.PageOf(draft.fromPos-1))
-			}
-
-			if err := h.reply.EditMenuMessage(ctx, draft.chatID, draft.messageID, text, kb); err != nil {
-				return true, err
-			}
-
-			draft.resetPlan()
-
-			return true, nil
+			return true, h.handleNewTitlePlanError(ctx, &draft, err)
 		}
 	}
 
@@ -97,6 +81,27 @@ func (h *Handler) NewTitle(ctx *th.Context, msg telego.Message) (bool, error) {
 	h.reply.DeleteMessage(ctx, msg.Chat.ID, msg.MessageID)
 
 	return true, nil
+}
+
+func (h *Handler) handleNewTitlePlanError(ctx context.Context, draft *carryDraft, err error) error {
+	text, known := errorText(err)
+	if !known {
+		return err
+	}
+
+	kb := keyboard.CarryBackToSources(draft.fromID, draft.sourcesPage)
+
+	if errors.Is(err, domain.ErrCarryPosition) {
+		kb = keyboard.CarryBackToPlaces(draft.fromID, keyboard.PageOf(draft.fromPos-1))
+	}
+
+	if err := h.reply.EditMenuMessage(ctx, draft.chatID, draft.messageID, text, kb); err != nil {
+		return err
+	}
+
+	draft.resetPlan()
+
+	return nil
 }
 
 func (h *Handler) confirmNew(

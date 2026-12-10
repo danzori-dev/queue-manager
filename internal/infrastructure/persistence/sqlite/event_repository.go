@@ -358,6 +358,7 @@ func (r *EventRepository) DeleteClosedBefore(ctx context.Context, before time.Ti
 	)
 
 	cutoff := before.Unix()
+
 	var events []domain.Event
 
 	err := r.txManager.Do(

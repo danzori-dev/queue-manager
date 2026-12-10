@@ -177,11 +177,7 @@ func (r *EntryRepository) SwapWithNext(ctx context.Context, eventID, userID int6
 				return domain.ErrLastInQueue
 			}
 
-			if err := swapPlaces(ctx, db, eventID, key, next.Int64); err != nil {
-				return err
-			}
-
-			return nil
+			return swapPlaces(ctx, db, eventID, key, next.Int64)
 		},
 	)
 }
@@ -313,11 +309,7 @@ func (r *EntryRepository) SwapSortKeys(ctx context.Context, eventID, userA, user
 				return fmt.Errorf("query second entry: %w", err)
 			}
 
-			if err := swapPlaces(ctx, db, eventID, keyA, keyB); err != nil {
-				return err
-			}
-
-			return nil
+			return swapPlaces(ctx, db, eventID, keyA, keyB)
 		},
 	)
 }
