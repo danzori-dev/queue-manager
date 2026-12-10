@@ -27,11 +27,11 @@ func (s *Service) CarrySources(ctx context.Context) ([]domain.Event, error) {
 
 func (s *Service) CarrySource(ctx context.Context, fromID int64) (View, error) {
 	event, err := s.events.Get(ctx, fromID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return View{}, err
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return View{}, err
+		}
+
 		return View{}, fmt.Errorf("get event: %w", err)
 	}
 

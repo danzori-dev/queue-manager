@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
+	"github.com/avito-tech/go-transaction-manager/trm/v2/manager"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/danzori-dev/queue-manager/internal/application/activity"
@@ -108,6 +110,11 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		}
 	}()
 
+	txManager, err := manager.New(trmsql.NewDefaultFactory(db))
+	if err != nil {
+		return fmt.Errorf("create transaction manager: %w", err)
+	}
+
 	bot, err := telegram.NewBot(
 		telegram.Params{
 			Token: cfg.Telegram.Token,
@@ -146,7 +153,7 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		return err
 	}
 
-	studentRepo := sqlite.NewStudentRepository(db, cfg.SQLite.QueryTimeout)
+	studentRepo := sqlite.NewStudentRepository(db, txManager, cfg.SQLite.QueryTimeout)
 	studentSvc := student.NewService(studentRepo)
 
 	if err := studentSvc.Load(ctx); err != nil {
@@ -157,8 +164,8 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		log.WarnContext(ctx, "student list is empty, send a JSON file with /import_students")
 	}
 
-	eventRepo := memory.NewEventCache(sqlite.NewEventRepository(db, cfg.SQLite.QueryTimeout))
-	entryRepo := sqlite.NewEntryRepository(db, cfg.SQLite.QueryTimeout)
+	eventRepo := memory.NewEventCache(sqlite.NewEventRepository(db, txManager, cfg.SQLite.QueryTimeout))
+	entryRepo := sqlite.NewEntryRepository(db, txManager, cfg.SQLite.QueryTimeout)
 	targetRepo := memory.NewTargetCache(sqlite.NewTargetRepository(db, cfg.SQLite.QueryTimeout))
 
 	queueMessenger := telegram.NewQueueMessenger(

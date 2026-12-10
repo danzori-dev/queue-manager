@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
 )
 
 type AdminRepository struct {
@@ -23,13 +25,15 @@ func (r *AdminRepository) Add(ctx context.Context, userID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		INSERT INTO admins (user_id)
 		VALUES (?)
 		ON CONFLICT (user_id) DO NOTHING
 	`
 
-	if _, err := r.db.ExecContext(ctx, query, userID); err != nil {
+	if _, err := db.ExecContext(ctx, query, userID); err != nil {
 		return fmt.Errorf("insert admin: %w", err)
 	}
 
@@ -40,12 +44,14 @@ func (r *AdminRepository) Remove(ctx context.Context, userID int64) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		DELETE FROM admins
 		WHERE user_id = ?
 	`
 
-	if _, err := r.db.ExecContext(ctx, query, userID); err != nil {
+	if _, err := db.ExecContext(ctx, query, userID); err != nil {
 		return fmt.Errorf("delete admin: %w", err)
 	}
 
@@ -56,13 +62,15 @@ func (r *AdminRepository) List(ctx context.Context) ([]int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT user_id
 		FROM admins
 		ORDER BY created_at ASC
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query admins: %w", err)
 	}

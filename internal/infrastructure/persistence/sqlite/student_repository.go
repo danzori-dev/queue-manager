@@ -6,21 +6,26 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"time"
+
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
+	"github.com/avito-tech/go-transaction-manager/trm/v2"
 )
 
 type StudentRepository struct {
-	db      *sql.DB
-	timeout time.Duration
+	db        *sql.DB
+	txManager trm.Manager
+	timeout   time.Duration
 }
 
-func NewStudentRepository(db *sql.DB, timeout time.Duration) *StudentRepository {
+func NewStudentRepository(db *sql.DB, txManager trm.Manager, timeout time.Duration) *StudentRepository {
 	return &StudentRepository{
-		db:      db,
-		timeout: timeout,
+		db:        db,
+		txManager: txManager,
+		timeout:   timeout,
 	}
 }
 
-func (r *StudentRepository) ReplaceAll(ctx context.Context, students map[int64]string) (err error) {
+func (r *StudentRepository) ReplaceAll(ctx context.Context, students map[int64]string) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
@@ -29,48 +34,41 @@ func (r *StudentRepository) ReplaceAll(ctx context.Context, students map[int64]s
 		return fmt.Errorf("marshal students: %w", err)
 	}
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-
-	defer func() {
-		if err != nil {
-			_ = tx.Rollback()
-		}
-	}()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM students`); err != nil {
-		return fmt.Errorf("delete students: %w", err)
-	}
-
 	const insert = `
 		INSERT INTO students (user_id, name)
 		SELECT cast(key AS integer), value
 		FROM json_each(?)
 	`
 
-	if _, err := tx.ExecContext(ctx, insert, string(payload)); err != nil {
-		return fmt.Errorf("insert students: %w", err)
-	}
+	return r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
-	if err = tx.Commit(); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
+			if _, err := db.ExecContext(ctx, `DELETE FROM students`); err != nil {
+				return fmt.Errorf("delete students: %w", err)
+			}
 
-	return nil
+			if _, err := db.ExecContext(ctx, insert, string(payload)); err != nil {
+				return fmt.Errorf("insert students: %w", err)
+			}
+
+			return nil
+		},
+	)
 }
 
 func (r *StudentRepository) LoadAll(ctx context.Context) (map[int64]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT user_id, name
 		FROM students
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query students: %w", err)
 	}

@@ -150,18 +150,19 @@ func (h *Handler) send(ctx context.Context, query telego.CallbackQuery, eventID,
 
 func (h *Handler) accept(ctx context.Context, query telego.CallbackQuery, requestID int64) (string, error) {
 	req, err := h.swaps.AcceptSwap(ctx, requestID, query.From.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrSwapChanged),
+			errors.Is(err, domain.ErrEventClosed),
+			errors.Is(err, domain.ErrEventNotFound):
+			h.reply.Notify(ctx, req.FromID, texts.SwapFailedForInitiator(req.Event.Title))
+			h.reply.DeleteMessage(ctx, req.FromID, req.FromMessageID)
 
-	switch {
-	case errors.Is(err, domain.ErrSwapChanged),
-		errors.Is(err, domain.ErrEventClosed),
-		errors.Is(err, domain.ErrEventNotFound):
-		h.reply.Notify(ctx, req.FromID, texts.SwapFailedForInitiator(req.Event.Title))
-		h.reply.DeleteMessage(ctx, req.FromID, req.FromMessageID)
+			return "", h.reply.EditMenu(ctx, query, texts.SwapChanged, keyboard.None())
 
-		return "", h.reply.EditMenu(ctx, query, texts.SwapChanged, keyboard.None())
-
-	case err != nil:
-		return h.gone(ctx, query, err)
+		default:
+			return h.gone(ctx, query, err)
+		}
 	}
 
 	h.reply.Notify(ctx, req.FromID, texts.SwapAcceptedForInitiator(req.ToName, req.Event.Title, req.ToPos))

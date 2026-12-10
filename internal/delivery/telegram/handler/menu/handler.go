@@ -113,11 +113,11 @@ func (h *Handler) Text(ctx *th.Context, msg telego.Message) error {
 	}
 
 	view, err := h.queues.EventView(ctx, eventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.SendMenu(ctx, msg, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.SendMenu(ctx, msg, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return err
 	}
 
@@ -181,11 +181,11 @@ func (h *Handler) showEvents(ctx context.Context, query telego.CallbackQuery, pa
 
 func (h *Handler) showMenu(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) error {
 	view, err := h.queues.EventView(ctx, eventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return err
 	}
 
@@ -194,11 +194,11 @@ func (h *Handler) showMenu(ctx context.Context, query telego.CallbackQuery, even
 
 func (h *Handler) closeEvent(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) (string, error) {
 	err := h.queues.CloseEvent(ctx, eventID, query.From.ID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return "", err
 	}
 
@@ -207,11 +207,11 @@ func (h *Handler) closeEvent(ctx context.Context, query telego.CallbackQuery, ev
 
 func (h *Handler) openEvent(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) (string, error) {
 	err := h.queues.OpenEvent(ctx, eventID, query.From.ID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return "", err
 	}
 
@@ -220,23 +220,24 @@ func (h *Handler) openEvent(ctx context.Context, query telego.CallbackQuery, eve
 
 func (h *Handler) rename(ctx context.Context, msg telego.Message, eventID int64, title string, eventsPage int) (bool, error) {
 	err := h.queues.RenameEvent(ctx, eventID, msg.From.ID, title)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrEmptyTitle):
+			h.renames.Put(msg.From.ID, eventID, eventsPage)
 
-	switch {
-	case errors.Is(err, domain.ErrEmptyTitle):
-		h.renames.Put(msg.From.ID, eventID, eventsPage)
+			return false, h.reply.SendHTML(ctx, msg, texts.TitleEmpty)
 
-		return false, h.reply.SendHTML(ctx, msg, texts.TitleEmpty)
+		case errors.Is(err, domain.ErrTitleTooLong):
+			h.renames.Put(msg.From.ID, eventID, eventsPage)
 
-	case errors.Is(err, domain.ErrTitleTooLong):
-		h.renames.Put(msg.From.ID, eventID, eventsPage)
+			return false, h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
 
-		return false, h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
+		case errors.Is(err, domain.ErrEventNotFound):
+			return false, h.reply.SendMenu(ctx, msg, texts.EventGone, keyboard.Back(eventsPage))
 
-	case errors.Is(err, domain.ErrEventNotFound):
-		return false, h.reply.SendMenu(ctx, msg, texts.EventGone, keyboard.Back(eventsPage))
-
-	case err != nil:
-		return false, err
+		default:
+			return false, err
+		}
 	}
 
 	return true, h.reply.SendHTML(ctx, msg, texts.EventRenamed)
@@ -244,11 +245,11 @@ func (h *Handler) rename(ctx context.Context, msg telego.Message, eventID int64,
 
 func (h *Handler) askRename(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) error {
 	view, err := h.queues.EventView(ctx, eventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return err
 	}
 
@@ -259,11 +260,11 @@ func (h *Handler) askRename(ctx context.Context, query telego.CallbackQuery, eve
 
 func (h *Handler) showDeleteConfirm(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) error {
 	view, err := h.queues.EventView(ctx, eventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return err
 	}
 
@@ -272,11 +273,11 @@ func (h *Handler) showDeleteConfirm(ctx context.Context, query telego.CallbackQu
 
 func (h *Handler) deleteEvent(ctx context.Context, query telego.CallbackQuery, eventID int64, eventsPage int) (string, error) {
 	err := h.queues.DeleteEvent(ctx, eventID, query.From.ID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return "", err
 	}
 
@@ -289,11 +290,11 @@ func (h *Handler) kick(ctx context.Context, query telego.CallbackQuery, a callba
 	}
 
 	removed, err := h.queues.RemoveParticipant(ctx, a.EventID, query.From.ID, a.UserID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
+		}
+
 		return "", err
 	}
 
@@ -308,16 +309,15 @@ func (h *Handler) kick(ctx context.Context, query telego.CallbackQuery, a callba
 
 func (h *Handler) addParicipant(ctx context.Context, query telego.CallbackQuery, a callback.Action) (string, error) {
 	added, err := h.queues.AddParticipant(ctx, a.EventID, query.From.ID, a.UserID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
-	}
-
-	if errors.Is(err, student.ErrStudentNotFound) {
-		return texts.StudentNotFound, h.showParticipantCandidates(ctx, query, a)
-	}
-
 	if err != nil {
-		return "", err
+		switch {
+		case errors.Is(err, domain.ErrEventNotFound):
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
+		case errors.Is(err, student.ErrStudentNotFound):
+			return texts.StudentNotFound, h.showParticipantCandidates(ctx, query, a)
+		default:
+			return "", err
+		}
 	}
 
 	text := texts.ParticipantAdded
@@ -327,11 +327,11 @@ func (h *Handler) addParicipant(ctx context.Context, query telego.CallbackQuery,
 	}
 
 	view, err := h.queues.EventView(ctx, a.EventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return texts.QueueNotFound, h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
+		}
+
 		return "", err
 	}
 
@@ -343,11 +343,11 @@ func (h *Handler) addParicipant(ctx context.Context, query telego.CallbackQuery,
 
 func (h *Handler) showMembers(ctx context.Context, query telego.CallbackQuery, eventID int64, page, eventsPage int) error {
 	view, err := h.queues.EventView(ctx, eventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(eventsPage))
+		}
+
 		return err
 	}
 
@@ -358,11 +358,11 @@ func (h *Handler) showMembers(ctx context.Context, query telego.CallbackQuery, e
 
 func (h *Handler) showParticipantCandidates(ctx context.Context, query telego.CallbackQuery, a callback.Action) error {
 	candidates, err := h.queues.ParticipantCandidates(ctx, a.EventID)
-	if errors.Is(err, domain.ErrEventNotFound) {
-		return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return h.reply.EditMenu(ctx, query, texts.EventGone, keyboard.Back(a.EventsPage))
+		}
+
 		return err
 	}
 
