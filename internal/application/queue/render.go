@@ -15,12 +15,11 @@ func (s *Service) RenderEvent(ctx context.Context, eventID int64) (time.Duration
 	defer unlock()
 
 	event, err := s.events.Get(ctx, eventID)
+	if err != nil {
+		if errors.Is(err, domain.ErrEventNotFound) {
+			return 0, nil
+		}
 
-	switch {
-	case errors.Is(err, domain.ErrEventNotFound):
-		return 0, nil
-
-	case err != nil:
 		return 0, fmt.Errorf("get event: %w", err)
 	}
 
@@ -34,16 +33,16 @@ func (s *Service) RenderEvent(ctx context.Context, eventID int64) (time.Duration
 	}
 
 	retryAfter, err := s.messages.Edit(ctx, view)
-	if errors.Is(err, domain.ErrMessageNotFound) {
-		s.log.WarnContext(
-			ctx, "message to edit not found, republishing",
-			slog.Int64("event_id", view.Event.ID),
-		)
-
-		return 0, s.republish(ctx, view)
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrMessageNotFound) {
+			s.log.WarnContext(
+				ctx, "message to edit not found, republishing",
+				slog.Int64("event_id", view.Event.ID),
+			)
+
+			return 0, s.republish(ctx, view)
+		}
+
 		return 0, err
 	}
 

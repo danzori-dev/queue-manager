@@ -147,20 +147,21 @@ func (s *Service) AcceptInvite(ctx context.Context, requestID, userID int64, use
 	}
 
 	err = s.entries.JoinPlace(ctx, req.Event.ID, req.ToID, username, req.FromID)
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrNotInQueue):
+			s.invites.remove(req.ID)
 
-	switch {
-	case errors.Is(err, domain.ErrNotInQueue):
-		s.invites.remove(req.ID)
+			return invite, domain.ErrInviteChanged
 
-		return invite, domain.ErrInviteChanged
+		case errors.Is(err, domain.ErrPlaceFull), errors.Is(err, domain.ErrAlreadyOnPlace):
+			s.invites.remove(req.ID)
 
-	case errors.Is(err, domain.ErrPlaceFull), errors.Is(err, domain.ErrAlreadyOnPlace):
-		s.invites.remove(req.ID)
+			return invite, err
 
-		return invite, err
-
-	case err != nil:
-		return invite, fmt.Errorf("join place: %w", err)
+		default:
+			return invite, fmt.Errorf("join place: %w", err)
+		}
 	}
 
 	s.invites.remove(req.ID)

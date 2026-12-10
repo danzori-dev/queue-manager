@@ -59,11 +59,11 @@ func (h *Handler) Callback(ctx *th.Context, query telego.CallbackQuery) error {
 	}
 
 	draft, err := h.carries.Begin(query.From.ID, query.Message.GetChat().ID, query.Message.GetMessageID(), action.ConfirmationID)
-	if errors.Is(err, errCarryProcessing) {
-		return h.reply.Answer(ctx, query, texts.CarryProcessing)
-	}
-
 	if err != nil {
+		if errors.Is(err, errCarryProcessing) {
+			return h.reply.Answer(ctx, query, texts.CarryProcessing)
+		}
+
 		return h.reply.Answer(ctx, query, texts.CarryExpired)
 	}
 
@@ -271,18 +271,18 @@ func (h *Handler) confirm(ctx context.Context, query telego.CallbackQuery, draft
 	}
 
 	moved, err := h.queues.Carry(ctx, *draft.plan, query.From.ID)
-	if errors.Is(err, domain.ErrCarryChanged) {
-		toID := draft.toID
-
-		draft.resetPlan()
-
-		err = h.showPlan(ctx, query, draft, toID)
-		h.carries.Save(query.From.ID, *draft)
-
-		return texts.CarryChanged, err
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrCarryChanged) {
+			toID := draft.toID
+
+			draft.resetPlan()
+
+			err = h.showPlan(ctx, query, draft, toID)
+			h.carries.Save(query.From.ID, *draft)
+
+			return texts.CarryChanged, err
+		}
+
 		text, known := errorText(err)
 		if known {
 			err = h.stepFailed(ctx, query, draft, err)

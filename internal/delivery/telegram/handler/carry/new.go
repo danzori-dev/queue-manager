@@ -37,16 +37,17 @@ func (h *Handler) NewTitle(ctx *th.Context, msg telego.Message) (bool, error) {
 
 	adminID := msg.From.ID
 	draft, err := h.carries.BeginTitle(adminID, msg.Chat.ID)
-
-	switch {
-	case errors.Is(err, errNoCarryTitle):
-		return false, nil
-	case errors.Is(err, errCarryExpired):
-		return true, h.reply.SendHTML(ctx, msg, texts.CarryNewExpired)
-	case errors.Is(err, errCarryProcessing):
-		return true, h.reply.SendHTML(ctx, msg, texts.CarryProcessing)
-	case err != nil:
-		return true, err
+	if err != nil {
+		switch {
+		case errors.Is(err, errNoCarryTitle):
+			return false, nil
+		case errors.Is(err, errCarryExpired):
+			return true, h.reply.SendHTML(ctx, msg, texts.CarryNewExpired)
+		case errors.Is(err, errCarryProcessing):
+			return true, h.reply.SendHTML(ctx, msg, texts.CarryProcessing)
+		default:
+			return true, err
+		}
 	}
 
 	defer func() {
@@ -54,30 +55,32 @@ func (h *Handler) NewTitle(ctx *th.Context, msg telego.Message) (bool, error) {
 	}()
 
 	plan, err := h.queues.PlanCarryNew(ctx, draft.fromID, draft.fromPos, msg.Text)
-	switch {
-	case errors.Is(err, domain.ErrEmptyTitle):
-		return true, h.reply.SendHTML(ctx, msg, texts.TitleEmpty)
-	case errors.Is(err, domain.ErrTitleTooLong):
-		return true, h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
-	case err != nil:
-		text, known := errorText(err)
-		if !known {
-			return true, err
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrEmptyTitle):
+			return true, h.reply.SendHTML(ctx, msg, texts.TitleEmpty)
+		case errors.Is(err, domain.ErrTitleTooLong):
+			return true, h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
+		default:
+			text, known := errorText(err)
+			if !known {
+				return true, err
+			}
+
+			kb := keyboard.CarryBackToSources(draft.fromID, draft.sourcesPage)
+
+			if errors.Is(err, domain.ErrCarryPosition) {
+				kb = keyboard.CarryBackToPlaces(draft.fromID, keyboard.PageOf(draft.fromPos-1))
+			}
+
+			if err := h.reply.EditMenuMessage(ctx, draft.chatID, draft.messageID, text, kb); err != nil {
+				return true, err
+			}
+
+			draft.resetPlan()
+
+			return true, nil
 		}
-
-		kb := keyboard.CarryBackToSources(draft.fromID, draft.sourcesPage)
-
-		if errors.Is(err, domain.ErrCarryPosition) {
-			kb = keyboard.CarryBackToPlaces(draft.fromID, keyboard.PageOf(draft.fromPos-1))
-		}
-
-		if err := h.reply.EditMenuMessage(ctx, draft.chatID, draft.messageID, text, kb); err != nil {
-			return true, err
-		}
-
-		draft.resetPlan()
-
-		return true, nil
 	}
 
 	next := draft
@@ -148,14 +151,14 @@ func (h *Handler) refreshNewPlan(
 	}()
 
 	plan, err := h.queues.PlanCarryNew(ctx, draft.fromID, draft.fromPos, draft.plan.To.Title)
-	if errors.Is(err, domain.ErrCarryPosition) {
-		draft.resetPlan()
-		page := keyboard.PageOf(draft.fromPos - 1)
-
-		return texts.CarryPosition, h.showPlaces(ctx, query, draft, draft.fromID, page)
-	}
-
 	if err != nil {
+		if errors.Is(err, domain.ErrCarryPosition) {
+			draft.resetPlan()
+			page := keyboard.PageOf(draft.fromPos - 1)
+
+			return texts.CarryPosition, h.showPlaces(ctx, query, draft, draft.fromID, page)
+		}
+
 		return "", h.stepFailed(ctx, query, draft, err)
 	}
 

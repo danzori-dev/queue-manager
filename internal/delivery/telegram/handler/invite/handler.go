@@ -179,26 +179,27 @@ func (h *Handler) another(ctx context.Context, query telego.CallbackQuery, event
 
 func (h *Handler) accept(ctx context.Context, query telego.CallbackQuery, requestID int64) (string, error) {
 	inv, err := h.invites.AcceptInvite(ctx, requestID, query.From.ID, query.From.Username, query.Message.GetMessageID())
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrInviteChanged):
+			h.reply.DeleteMessage(ctx, inv.FromID, inv.FromMessageID)
 
-	switch {
-	case errors.Is(err, domain.ErrInviteChanged):
-		h.reply.DeleteMessage(ctx, inv.FromID, inv.FromMessageID)
+			return "", h.reply.EditMenu(ctx, query, texts.InviteChanged, keyboard.None())
 
-		return "", h.reply.EditMenu(ctx, query, texts.InviteChanged, keyboard.None())
+		case errors.Is(err, domain.ErrEventClosed),
+			errors.Is(err, domain.ErrEventNotFound),
+			errors.Is(err, domain.ErrPlaceFull),
+			errors.Is(err, domain.ErrAlreadyOnPlace):
+			text, _ := errorText(err)
 
-	case errors.Is(err, domain.ErrEventClosed),
-		errors.Is(err, domain.ErrEventNotFound),
-		errors.Is(err, domain.ErrPlaceFull),
-		errors.Is(err, domain.ErrAlreadyOnPlace):
-		text, _ := errorText(err)
+			h.reply.Notify(ctx, inv.FromID, texts.InviteFailedForInitiator(inv.ToName, inv.Event.Title))
+			h.reply.DeleteMessage(ctx, inv.FromID, inv.FromMessageID)
 
-		h.reply.Notify(ctx, inv.FromID, texts.InviteFailedForInitiator(inv.ToName, inv.Event.Title))
-		h.reply.DeleteMessage(ctx, inv.FromID, inv.FromMessageID)
+			return "", h.reply.EditMenu(ctx, query, text, keyboard.None())
 
-		return "", h.reply.EditMenu(ctx, query, text, keyboard.None())
-
-	case err != nil:
-		return h.gone(ctx, query, err)
+		default:
+			return h.gone(ctx, query, err)
+		}
 	}
 
 	h.reply.Notify(ctx, inv.FromID, texts.InviteAcceptedForInitiator(inv.ToName, inv.Event.Title, inv.Position))

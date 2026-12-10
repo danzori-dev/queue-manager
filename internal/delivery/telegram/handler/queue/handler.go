@@ -66,19 +66,20 @@ func (h *Handler) Create(ctx *th.Context, msg telego.Message) error {
 	}
 
 	err := h.queues.CreateEvent(ctx, msg.From.ID, command.Args(msg.Text))
+	if err != nil {
+		switch {
+		case errors.Is(err, domain.ErrTargetNotSet):
+			return h.reply.SendHTML(ctx, msg, texts.QueueTopicNotSet)
 
-	switch {
-	case errors.Is(err, domain.ErrTargetNotSet):
-		return h.reply.SendHTML(ctx, msg, texts.QueueTopicNotSet)
+		case errors.Is(err, domain.ErrEmptyTitle):
+			return h.reply.SendHTML(ctx, msg, texts.NewEventUsage)
 
-	case errors.Is(err, domain.ErrEmptyTitle):
-		return h.reply.SendHTML(ctx, msg, texts.NewEventUsage)
+		case errors.Is(err, domain.ErrTitleTooLong):
+			return h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
 
-	case errors.Is(err, domain.ErrTitleTooLong):
-		return h.reply.SendHTML(ctx, msg, texts.EventTitleTooLong)
-
-	case err != nil:
-		return err
+		default:
+			return err
+		}
 	}
 
 	return h.reply.SendHTML(ctx, msg, texts.EventCreated)

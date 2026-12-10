@@ -477,11 +477,11 @@ func carryEventInTx(ctx context.Context, tx trmsql.Tr, eventID int64) (domain.Ev
 	event := domain.Event{ID: eventID}
 
 	err := tx.QueryRowContext(ctx, query, eventID).Scan(&event.Status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Event{}, domain.ErrEventNotFound
-	}
-
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Event{}, domain.ErrEventNotFound
+		}
+
 		return domain.Event{}, fmt.Errorf("query carry event: %w", err)
 	}
 

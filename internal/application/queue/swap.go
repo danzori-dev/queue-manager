@@ -120,17 +120,17 @@ func (s *Service) AcceptSwap(ctx context.Context, requestID, userID int64) (Swap
 	}
 
 	fromPos, toPos, err := s.positions(ctx, req.Event.ID, req.FromID, req.ToID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotInQueue) {
+			return swap, domain.ErrSwapChanged
+		}
 
-	switch {
-	case errors.Is(err, domain.ErrNotInQueue):
-		return swap, domain.ErrSwapChanged
-
-	case err != nil:
 		s.swaps.restore(req)
 
 		return swap, err
+	}
 
-	case fromPos != req.FromPos || toPos != req.ToPos:
+	if fromPos != req.FromPos || toPos != req.ToPos {
 		return swap, domain.ErrSwapChanged
 	}
 
