@@ -61,12 +61,14 @@ func (r *StudentRepository) LoadAll(ctx context.Context) (map[int64]string, erro
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT user_id, name
 		FROM students
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query students: %w", err)
 	}

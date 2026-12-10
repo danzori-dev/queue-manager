@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
+
 	domain "github.com/danzori-dev/queue-manager/internal/domain/queue"
 )
 
@@ -26,6 +28,8 @@ func (r *TargetRepository) SetTarget(ctx context.Context, target domain.Target) 
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		INSERT INTO queue_target (id, chat_id, thread_id)
 		VALUES (1, ?, ?)
@@ -34,7 +38,7 @@ func (r *TargetRepository) SetTarget(ctx context.Context, target domain.Target) 
 		    thread_id = excluded.thread_id
 	`
 
-	if _, err := r.db.ExecContext(ctx, query, target.ChatID, target.ThreadID); err != nil {
+	if _, err := db.ExecContext(ctx, query, target.ChatID, target.ThreadID); err != nil {
 		return fmt.Errorf("upsert queue target: %w", err)
 	}
 
@@ -45,6 +49,8 @@ func (r *TargetRepository) Target(ctx context.Context) (domain.Target, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT chat_id, thread_id
 		FROM queue_target
@@ -53,12 +59,12 @@ func (r *TargetRepository) Target(ctx context.Context) (domain.Target, error) {
 
 	var target domain.Target
 
-	err := r.db.QueryRowContext(ctx, query).Scan(&target.ChatID, &target.ThreadID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Target{}, domain.ErrTargetNotSet
-	}
-
+	err := db.QueryRowContext(ctx, query).Scan(&target.ChatID, &target.ThreadID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.Target{}, domain.ErrTargetNotSet
+		}
+
 		return domain.Target{}, fmt.Errorf("query queue target: %w", err)
 	}
 

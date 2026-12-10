@@ -164,8 +164,8 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		log.WarnContext(ctx, "student list is empty, send a JSON file with /import_students")
 	}
 
-	eventRepo := memory.NewEventCache(sqlite.NewEventRepository(db, cfg.SQLite.QueryTimeout))
-	entryRepo := sqlite.NewEntryRepository(db, cfg.SQLite.QueryTimeout)
+	eventRepo := memory.NewEventCache(sqlite.NewEventRepository(db, txManager, cfg.SQLite.QueryTimeout))
+	entryRepo := sqlite.NewEntryRepository(db, txManager, cfg.SQLite.QueryTimeout)
 	targetRepo := memory.NewTargetCache(sqlite.NewTargetRepository(db, cfg.SQLite.QueryTimeout))
 
 	queueMessenger := telegram.NewQueueMessenger(

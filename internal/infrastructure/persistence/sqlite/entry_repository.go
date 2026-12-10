@@ -7,18 +7,23 @@ import (
 	"fmt"
 	"time"
 
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
+	"github.com/avito-tech/go-transaction-manager/trm/v2"
+
 	domain "github.com/danzori-dev/queue-manager/internal/domain/queue"
 )
 
 type EntryRepository struct {
-	db      *sql.DB
-	timeout time.Duration
+	db        *sql.DB
+	txManager trm.Manager
+	timeout   time.Duration
 }
 
-func NewEntryRepository(db *sql.DB, timeout time.Duration) *EntryRepository {
+func NewEntryRepository(db *sql.DB, txManager trm.Manager, timeout time.Duration) *EntryRepository {
 	return &EntryRepository{
-		db:      db,
-		timeout: timeout,
+		db:        db,
+		txManager: txManager,
+		timeout:   timeout,
 	}
 }
 
@@ -34,6 +39,8 @@ func (r *EntryRepository) Remove(ctx context.Context, eventID, userID int64) (bo
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		DELETE FROM queue_entries
 		WHERE event_id = ? AND user_id = ?
@@ -42,14 +49,14 @@ func (r *EntryRepository) Remove(ctx context.Context, eventID, userID int64) (bo
 
 	var id int64
 
-	err := r.db.
+	err := db.
 		QueryRowContext(ctx, query, eventID, userID).
 		Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+
 		return false, fmt.Errorf("delete entry: %w", err)
 	}
 
@@ -60,6 +67,8 @@ func (r *EntryRepository) Position(ctx context.Context, eventID, userID int64) (
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT count(DISTINCT sort_key)
 		FROM queue_entries
@@ -69,7 +78,7 @@ func (r *EntryRepository) Position(ctx context.Context, eventID, userID int64) (
 
 	var position int
 
-	err := r.db.
+	err := db.
 		QueryRowContext(ctx, query, eventID, eventID, userID).
 		Scan(&position)
 	if err != nil {
@@ -83,6 +92,8 @@ func (r *EntryRepository) List(ctx context.Context, eventID int64) ([]domain.Ent
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
 	const query = `
 		SELECT user_id, username, sort_key
 		FROM queue_entries
@@ -90,7 +101,7 @@ func (r *EntryRepository) List(ctx context.Context, eventID int64) ([]domain.Ent
 		ORDER BY sort_key, id
 	`
 
-	rows, err := r.db.QueryContext(ctx, query, eventID)
+	rows, err := db.QueryContext(ctx, query, eventID)
 	if err != nil {
 		return nil, fmt.Errorf("query entries: %w", err)
 	}
@@ -136,50 +147,43 @@ func (r *EntryRepository) SwapWithNext(ctx context.Context, eventID, userID int6
 		`
 	)
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
 	var key int64
 
-	err = tx.
-		QueryRowContext(ctx, keyQuery, eventID, userID).
-		Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ErrNotInQueue
-	}
+	return r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
-	if err != nil {
-		return fmt.Errorf("query entry: %w", err)
-	}
+			err := db.
+				QueryRowContext(ctx, keyQuery, eventID, userID).
+				Scan(&key)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.ErrNotInQueue
+				}
 
-	var next sql.NullInt64
+				return fmt.Errorf("query entry: %w", err)
+			}
 
-	err = tx.
-		QueryRowContext(ctx, nextQuery, eventID, key).
-		Scan(&next)
-	if err != nil {
-		return fmt.Errorf("query next place: %w", err)
-	}
+			var next sql.NullInt64
 
-	if !next.Valid {
-		return domain.ErrLastInQueue
-	}
+			err = db.
+				QueryRowContext(ctx, nextQuery, eventID, key).
+				Scan(&next)
+			if err != nil {
+				return fmt.Errorf("query next place: %w", err)
+			}
 
-	if err := swapPlaces(ctx, tx, eventID, key, next.Int64); err != nil {
-		return err
-	}
+			if !next.Valid {
+				return domain.ErrLastInQueue
+			}
 
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
+			if err := swapPlaces(ctx, db, eventID, key, next.Int64); err != nil {
+				return err
+			}
 
-	return nil
+			return nil
+		},
+	)
 }
 
 func (r *EntryRepository) Prepend(ctx context.Context, fromID, toID int64, fromPos int, expected [][]int64) (int, error) {
@@ -204,69 +208,68 @@ func (r *EntryRepository) Prepend(ctx context.Context, fromID, toID int64, fromP
 		`
 	)
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin carry tx: %w", err)
-	}
+	var moved int
 
-	defer func() {
-		_ = tx.Rollback()
-	}()
+	err := r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
-	from, err := carryEventInTx(ctx, tx, fromID)
-	if err != nil {
-		return 0, fmt.Errorf("get carry source: %w", err)
-	}
-
-	to, err := carryEventInTx(ctx, tx, toID)
-	if err != nil {
-		return 0, fmt.Errorf("get carry target: %w", err)
-	}
-
-	if err := domain.CanCarry(from, to); err != nil {
-		return 0, err
-	}
-
-	entries, err := carryEntriesInTx(ctx, tx, fromID)
-	if err != nil {
-		return 0, err
-	}
-
-	places := domain.Places(entries)
-
-	if fromPos > len(places) {
-		return 0, domain.ErrCarryChanged
-	}
-
-	selected := places[fromPos-1:]
-
-	if !sameCarryPlaces(selected, expected) {
-		return 0, domain.ErrCarryChanged
-	}
-
-	var minKey int64
-
-	err = tx.QueryRowContext(ctx, minKeyQuery, toID).Scan(&minKey)
-	if err != nil {
-		return 0, fmt.Errorf("query carry target min sort key: %w", err)
-	}
-
-	first := minKey - int64(len(selected))
-	moved := 0
-
-	for i, place := range selected {
-		for _, entry := range place {
-			_, err := tx.ExecContext(ctx, upsertQuery, toID, entry.UserID, entry.Username, first+int64(i))
+			from, err := carryEventInTx(ctx, db, fromID)
 			if err != nil {
-				return 0, fmt.Errorf("upsert carry entry: %w", err)
+				return fmt.Errorf("get carry source: %w", err)
 			}
 
-			moved++
-		}
-	}
+			to, err := carryEventInTx(ctx, db, toID)
+			if err != nil {
+				return fmt.Errorf("get carry target: %w", err)
+			}
 
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit tx: %w", err)
+			if err := domain.CanCarry(from, to); err != nil {
+				return err
+			}
+
+			entries, err := carryEntriesInTx(ctx, db, fromID)
+			if err != nil {
+				return err
+			}
+
+			places := domain.Places(entries)
+
+			if fromPos > len(places) {
+				return domain.ErrCarryChanged
+			}
+
+			selected := places[fromPos-1:]
+
+			if !sameCarryPlaces(selected, expected) {
+				return domain.ErrCarryChanged
+			}
+
+			var minKey int64
+
+			err = db.QueryRowContext(ctx, minKeyQuery, toID).Scan(&minKey)
+			if err != nil {
+				return fmt.Errorf("query carry target min sort key: %w", err)
+			}
+
+			first := minKey - int64(len(selected))
+
+			for i, place := range selected {
+				for _, entry := range place {
+					_, err := db.ExecContext(ctx, upsertQuery, toID, entry.UserID, entry.Username, first+int64(i))
+					if err != nil {
+						return fmt.Errorf("upsert carry entry: %w", err)
+					}
+
+					moved++
+				}
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return 0, err
 	}
 
 	return moved, nil
@@ -282,48 +285,41 @@ func (r *EntryRepository) SwapSortKeys(ctx context.Context, eventID, userA, user
 		WHERE event_id = ? AND user_id = ?
 	`
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
+	return r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
-	defer func() {
-		_ = tx.Rollback()
-	}()
+			var keyA, keyB int64
 
-	var keyA, keyB int64
+			err := db.
+				QueryRowContext(ctx, query, eventID, userA).
+				Scan(&keyA)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.ErrNotInQueue
+				}
 
-	err = tx.
-		QueryRowContext(ctx, query, eventID, userA).
-		Scan(&keyA)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ErrNotInQueue
-	}
+				return fmt.Errorf("query first entry: %w", err)
+			}
 
-	if err != nil {
-		return fmt.Errorf("query first entry: %w", err)
-	}
+			err = db.
+				QueryRowContext(ctx, query, eventID, userB).
+				Scan(&keyB)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.ErrNotInQueue
+				}
 
-	err = tx.
-		QueryRowContext(ctx, query, eventID, userB).
-		Scan(&keyB)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ErrNotInQueue
-	}
+				return fmt.Errorf("query second entry: %w", err)
+			}
 
-	if err != nil {
-		return fmt.Errorf("query second entry: %w", err)
-	}
+			if err := swapPlaces(ctx, db, eventID, keyA, keyB); err != nil {
+				return err
+			}
 
-	if err := swapPlaces(ctx, tx, eventID, keyA, keyB); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-
-	return nil
+			return nil
+		},
+	)
 }
 
 func (r *EntryRepository) JoinPlace(ctx context.Context, eventID, userID int64, username string, partnerID int64) error {
@@ -352,66 +348,61 @@ func (r *EntryRepository) JoinPlace(ctx context.Context, eventID, userID int64, 
 		`
 	)
 
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
+	return r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
-	defer func() {
-		_ = tx.Rollback()
-	}()
+			var key int64
 
-	var key int64
+			err := db.
+				QueryRowContext(ctx, keyQuery, eventID, partnerID).
+				Scan(&key)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return domain.ErrNotInQueue
+				}
 
-	err = tx.
-		QueryRowContext(ctx, keyQuery, eventID, partnerID).
-		Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.ErrNotInQueue
-	}
+				return fmt.Errorf("query partner entry: %w", err)
+			}
 
-	if err != nil {
-		return fmt.Errorf("query partner entry: %w", err)
-	}
+			var current int64
 
-	var current int64
+			err = db.
+				QueryRowContext(ctx, keyQuery, eventID, userID).
+				Scan(&current)
 
-	err = tx.
-		QueryRowContext(ctx, keyQuery, eventID, userID).
-		Scan(&current)
+			switch {
+			case err == nil && current == key:
+				return domain.ErrAlreadyOnPlace
 
-	switch {
-	case err == nil && current == key:
-		return domain.ErrAlreadyOnPlace
+			case err != nil && !errors.Is(err, sql.ErrNoRows):
+				return fmt.Errorf("query entry: %w", err)
+			}
 
-	case err != nil && !errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("query entry: %w", err)
-	}
+			var size int
 
-	var size int
+			if err := db.QueryRowContext(ctx, sizeQuery, eventID, key).Scan(&size); err != nil {
+				return fmt.Errorf("query place size: %w", err)
+			}
 
-	if err := tx.QueryRowContext(ctx, sizeQuery, eventID, key).Scan(&size); err != nil {
-		return fmt.Errorf("query place size: %w", err)
-	}
+			if size >= domain.MaxPlaceSize {
+				return domain.ErrPlaceFull
+			}
 
-	if size >= domain.MaxPlaceSize {
-		return domain.ErrPlaceFull
-	}
+			if _, err := db.ExecContext(ctx, upsertQuery, eventID, userID, username, key); err != nil {
+				return fmt.Errorf("upsert entry: %w", err)
+			}
 
-	if _, err := tx.ExecContext(ctx, upsertQuery, eventID, userID, username, key); err != nil {
-		return fmt.Errorf("upsert entry: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-
-	return nil
+			return nil
+		},
+	)
 }
 
 func (r *EntryRepository) add(ctx context.Context, eventID, userID int64, username string, requiredStatus domain.Status) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
 
 	const insertQuery = `
 		INSERT INTO queue_entries (event_id, user_id, username, sort_key)
@@ -428,7 +419,7 @@ func (r *EntryRepository) add(ctx context.Context, eventID, userID int64, userna
 
 	var id int64
 
-	err := r.db.
+	err := db.
 		QueryRowContext(ctx, insertQuery, userID, username, eventID, requiredStatus, requiredStatus).
 		Scan(&id)
 	if err == nil {
@@ -454,7 +445,7 @@ func (r *EntryRepository) add(ctx context.Context, eventID, userID int64, userna
 		alreadyJoined bool
 	)
 
-	err = r.db.
+	err = db.
 		QueryRowContext(ctx, eventQuery, userID, eventID).
 		Scan(&status, &alreadyJoined)
 	if err != nil {
@@ -476,7 +467,7 @@ func (r *EntryRepository) add(ctx context.Context, eventID, userID int64, userna
 	return false, errors.New("queue entry was not added")
 }
 
-func carryEventInTx(ctx context.Context, tx *sql.Tx, eventID int64) (domain.Event, error) {
+func carryEventInTx(ctx context.Context, tx trmsql.Tr, eventID int64) (domain.Event, error) {
 	const query = `
 		SELECT status
 		FROM events
@@ -497,7 +488,7 @@ func carryEventInTx(ctx context.Context, tx *sql.Tx, eventID int64) (domain.Even
 	return event, nil
 }
 
-func carryEntriesInTx(ctx context.Context, tx *sql.Tx, eventID int64) ([]domain.Entry, error) {
+func carryEntriesInTx(ctx context.Context, tx trmsql.Tr, eventID int64) ([]domain.Entry, error) {
 	const query = `
 		SELECT user_id, username, sort_key
 		FROM queue_entries
@@ -557,7 +548,7 @@ func sameCarryPlaces(actual [][]domain.Entry, expected [][]int64) bool {
 	return true
 }
 
-func swapPlaces(ctx context.Context, tx *sql.Tx, eventID, keyA, keyB int64) error {
+func swapPlaces(ctx context.Context, tx trmsql.Tr, eventID, keyA, keyB int64) error {
 	const query = `
 		UPDATE queue_entries
 		SET sort_key = CASE sort_key
