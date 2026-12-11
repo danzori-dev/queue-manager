@@ -166,3 +166,48 @@ func (r *EntryRepository) ApplyJoinRequest(ctx context.Context, req queue.JoinRe
 
 	return result, true, rejection
 }
+
+func (r *EntryRepository) FailJoinRequest(ctx context.Context, seq int64) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		UPDATE join_requests
+		SET status = 'failed', finished_at = unixepoch()
+		WHERE seq = ? AND status = 'pending'
+	`
+
+	result, err := db.ExecContext(ctx, query, seq)
+	if err != nil {
+		return false, fmt.Errorf("fail join request: %w", err)
+	}
+
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("check failed join request: %w", err)
+	}
+
+	return affected == 1, nil
+}
+
+func (r *EntryRepository) JoinRequestStatus(ctx context.Context, seq int64) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		SELECT status
+		FROM join_requests
+		WHERE seq = ?
+	`
+
+	var status string
+	if err := db.QueryRowContext(ctx, query, seq).Scan(&status); err != nil {
+		return "", fmt.Errorf("query join request status: %w", err)
+	}
+
+	return status, nil
+}
