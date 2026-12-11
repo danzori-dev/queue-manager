@@ -1,0 +1,102 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
+
+	"github.com/danzori-dev/queue-manager/internal/application/queue"
+)
+
+func (r *EntryRepository) EnqueueJoin(ctx context.Context, req queue.NewJoinRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		INSERT INTO join_requests (callback_query_id, event_id, user_id, username)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT (callback_query_id) DO NOTHING
+	`
+
+	_, err := db.ExecContext(ctx, query, req.CallbackQueryID, req.EventID, req.UserID, req.Username)
+	if err != nil {
+		return fmt.Errorf("insert join request: %w", err)
+	}
+
+	return nil
+}
+
+func (r *EntryRepository) NextPendingJoin(ctx context.Context, eventID int64) (queue.JoinRequest, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		SELECT seq, callback_query_id, event_id, user_id, username
+		FROM join_requests
+		WHERE event_id = ? AND status = 'pending'
+		ORDER BY seq
+		LIMIT 1
+	`
+
+	var req queue.JoinRequest
+
+	err := db.
+		QueryRowContext(ctx, query, eventID).
+		Scan(&req.Seq, &req.CallbackQueryID, &req.EventID, &req.UserID, &req.Username)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return queue.JoinRequest{}, false, nil
+		}
+
+		return queue.JoinRequest{}, false, fmt.Errorf("query next pending join: %w", err)
+	}
+
+	return req, true, nil
+}
+
+func (r *EntryRepository) ListPendingJoinEventIDs(ctx context.Context) ([]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		SELECT DISTINCT event_id
+		FROM join_requests
+		WHERE status = 'pending'
+	`
+
+	rows, err := db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("query pending join event IDs: %w", err)
+	}
+
+	defer func() {
+		_ = rows.Close()
+	}()
+
+	var eventIDs []int64
+
+	for rows.Next() {
+		var eventID int64
+
+		if err := rows.Scan(&eventID); err != nil {
+			return nil, fmt.Errorf("scan pending join event ID: %w", err)
+		}
+
+		eventIDs = append(eventIDs, eventID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate pending join event IDs: %w", err)
+	}
+
+	return eventIDs, nil
+}

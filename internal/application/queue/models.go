@@ -10,6 +10,21 @@ type JoinResult struct {
 	Already  bool
 }
 
+type NewJoinRequest struct {
+	CallbackQueryID string
+	EventID         int64
+	UserID          int64
+	Username        string
+}
+
+type JoinRequest struct {
+	Seq             int64
+	CallbackQueryID string
+	EventID         int64
+	UserID          int64
+	Username        string
+}
+
 type View struct {
 	Event domain.Event
 	Lines []Line
