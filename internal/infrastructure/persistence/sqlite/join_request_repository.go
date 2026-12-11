@@ -9,6 +9,7 @@ import (
 	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
 
 	"github.com/danzori-dev/queue-manager/internal/application/queue"
+	domain "github.com/danzori-dev/queue-manager/internal/domain/queue"
 )
 
 func (r *EntryRepository) EnqueueJoin(ctx context.Context, req queue.NewJoinRequest) error {
@@ -99,4 +100,69 @@ func (r *EntryRepository) ListPendingJoinEventIDs(ctx context.Context) ([]int64,
 	}
 
 	return eventIDs, nil
+}
+
+func (r *EntryRepository) ApplyJoinRequest(ctx context.Context, req queue.JoinRequest) (queue.JoinResult, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	const query = `
+		UPDATE join_requests
+		SET status = ?, finished_at = unixepoch()
+		WHERE seq = ? AND status = 'pending'
+	`
+
+	var (
+		result    queue.JoinResult
+		rejection error
+	)
+
+	err := r.txManager.Do(
+		ctx, func(ctx context.Context) error {
+			status := "applied"
+
+			added, err := r.AddToOpenEvent(ctx, req.EventID, req.UserID, req.Username)
+			if err != nil {
+				if !errors.Is(err, domain.ErrEventClosed) && !errors.Is(err, domain.ErrEventNotFound) {
+					return err
+				}
+
+				status = "failed"
+				rejection = err
+			} else {
+				position, err := r.Position(ctx, req.EventID, req.UserID)
+				if err != nil {
+					return err
+				}
+
+				result = queue.JoinResult{
+					Position: position,
+					Already:  !added,
+				}
+			}
+
+			db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+			update, err := db.ExecContext(ctx, query, status, req.Seq)
+			if err != nil {
+				return fmt.Errorf("finish join request: %w", err)
+			}
+
+			affected, err := update.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("check finished join request: %w", err)
+			}
+
+			if affected == 0 {
+				return domain.ErrJoinRequestNotPending
+			}
+
+			return nil
+		},
+	)
+	if err != nil {
+		return queue.JoinResult{}, false, fmt.Errorf("apply join request: %w", err)
+	}
+
+	return result, true, rejection
 }
