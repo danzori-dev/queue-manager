@@ -9,6 +9,8 @@ import (
 
 	"github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
+
+	"github.com/danzori-dev/queue-manager/internal/application/queue"
 )
 
 type Mode string
@@ -30,18 +32,24 @@ type Config struct {
 
 type Register func(bh *th.BotHandler)
 
+type JoinQueue interface {
+	Enqueue(ctx context.Context, req queue.NewJoinRequest) error
+}
+
 type Server struct {
 	bot      *telego.Bot
 	cfg      Config
 	register Register
+	joins    JoinQueue
 	log      *slog.Logger
 }
 
-func New(bot *telego.Bot, cfg Config, register Register, log *slog.Logger) *Server {
+func New(bot *telego.Bot, cfg Config, register Register, joins JoinQueue, log *slog.Logger) *Server {
 	return &Server{
 		bot:      bot,
 		cfg:      cfg,
 		register: register,
+		joins:    joins,
 		log:      log,
 	}
 }

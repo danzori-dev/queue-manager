@@ -18,14 +18,9 @@ type RouteParams struct {
 	Handlers     handler.Handlers
 	RoleResolver middleware.RoleResolver
 	Students     middleware.StudentLookup
-	RateLimit    RateLimit
+	Limiter      *middleware.Limiter
 	APITimeout   time.Duration
 	Log          *slog.Logger
-}
-
-type RateLimit struct {
-	Student middleware.RateLimitConfig
-	Admin   middleware.RateLimitConfig
 }
 
 func RegisterRoutes(p RouteParams) Register {
@@ -35,7 +30,7 @@ func RegisterRoutes(p RouteParams) Register {
 			middleware.Recover(p.Bot, p.APITimeout, p.Log),
 			middleware.Roles(p.RoleResolver, p.Students),
 			middleware.WhiteList(p.Bot, p.APITimeout),
-			middleware.RateLimit(p.RateLimit.Student, p.RateLimit.Admin, p.Bot, p.APITimeout, p.Log),
+			middleware.RateLimit(p.Limiter, p.Bot, p.APITimeout, p.Log),
 		)
 
 		private := bh.Group(privateChat)

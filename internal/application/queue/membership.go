@@ -22,18 +22,22 @@ func (s *Service) Join(ctx context.Context, eventID, userID int64, username stri
 	}
 
 	if added {
-		s.scheduler.Schedule(eventID)
-		s.audit(
-			ctx, userID, ActionQueueJoined,
-			slog.Int64(AttrEventID, eventID),
-			slog.Int(AttrPosition, position),
-		)
+		s.OnParticipantJoined(ctx, eventID, userID, position)
 	}
 
 	return JoinResult{
 		Position: position,
 		Already:  !added,
 	}, nil
+}
+
+func (s *Service) OnParticipantJoined(ctx context.Context, eventID, userID int64, position int) {
+	s.scheduler.Schedule(eventID)
+	s.audit(
+		ctx, userID, ActionQueueJoined,
+		slog.Int64(AttrEventID, eventID),
+		slog.Int(AttrPosition, position),
+	)
 }
 
 func (s *Service) Leave(ctx context.Context, eventID, userID int64) (bool, error) {

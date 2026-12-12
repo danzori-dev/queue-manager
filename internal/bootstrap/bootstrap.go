@@ -207,6 +207,45 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		},
 	)
 
+	handlers := handler.New(
+		handler.Deps{
+			Bot:        bot,
+			APITimeout: cfg.Telegram.APITimeout,
+			Version:    version(),
+			Log:        log,
+			Admins:     adminSvc,
+			Queues:     queueSvc,
+			Students:   studentSvc,
+			Swaps:      queueSvc,
+			Invites:    queueSvc,
+			Activity:   activityJournal,
+		},
+	)
+
+	limiter := middleware.NewLimiter(
+		middleware.RateLimitConfig{
+			Burst:    cfg.RateLimit.Student.Burst,
+			Interval: cfg.RateLimit.Student.Interval,
+		},
+		middleware.RateLimitConfig{
+			Burst:    cfg.RateLimit.Admin.Burst,
+			Interval: cfg.RateLimit.Admin.Interval,
+		},
+	)
+
+	joinWorker := newJoinWorker(
+		joinDeps{
+			Repo:      entryRepo,
+			Queues:    queueSvc,
+			Handlers:  handlers,
+			Roles:     adminSvc,
+			Students:  studentSvc,
+			Limiter:   limiter,
+			Scheduler: renderScheduler,
+			Log:       log,
+		},
+	)
+
 	srv := server.New(
 		bot,
 		server.Config{
@@ -225,37 +264,16 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		//nolint:contextcheck // ctx comes from each update
 		server.RegisterRoutes(
 			server.RouteParams{
-				Bot: bot,
-				Handlers: handler.New(
-					handler.Deps{
-						Bot:        bot,
-						APITimeout: cfg.Telegram.APITimeout,
-						Version:    version(),
-						Log:        log,
-						Admins:     adminSvc,
-						Queues:     queueSvc,
-						Students:   studentSvc,
-						Swaps:      queueSvc,
-						Invites:    queueSvc,
-						Activity:   activityJournal,
-					},
-				),
+				Bot:          bot,
+				Handlers:     handlers,
 				RoleResolver: adminSvc,
 				Students:     studentSvc,
-				RateLimit: server.RateLimit{
-					Student: middleware.RateLimitConfig{
-						Burst:    cfg.RateLimit.Student.Burst,
-						Interval: cfg.RateLimit.Student.Interval,
-					},
-					Admin: middleware.RateLimitConfig{
-						Burst:    cfg.RateLimit.Admin.Burst,
-						Interval: cfg.RateLimit.Admin.Interval,
-					},
-				},
-				APITimeout: cfg.Telegram.APITimeout,
-				Log:        log,
+				Limiter:      limiter,
+				APITimeout:   cfg.Telegram.APITimeout,
+				Log:          log,
 			},
 		),
+		joinWorker,
 		log,
 	)
 
@@ -275,6 +293,14 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 			return renderScheduler.Run(ctx, queueSvc)
 		},
 	)
+
+	if server.Mode(cfg.Telegram.Mode) == server.ModePolling {
+		g.Go(
+			func() error {
+				return joinWorker.Run(ctx)
+			},
+		)
+	}
 
 	g.Go(
 		func() error {

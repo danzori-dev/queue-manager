@@ -1,6 +1,6 @@
 module github.com/danzori-dev/queue-manager
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/avito-tech/go-transaction-manager/drivers/sql/v2 v2.0.5

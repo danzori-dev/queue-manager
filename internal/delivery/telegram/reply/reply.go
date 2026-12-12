@@ -94,10 +94,14 @@ func (r *Replier) EditMenuMessage(ctx context.Context, chatID int64, messageID i
 }
 
 func (r *Replier) Answer(ctx context.Context, query telego.CallbackQuery, text string) error {
+	return r.AnswerByID(ctx, query.ID, text)
+}
+
+func (r *Replier) AnswerByID(ctx context.Context, callbackID, text string) error {
 	reqCtx, cancel := context.WithTimeout(ctx, r.apiTimeout)
 	defer cancel()
 
-	params := tu.CallbackQuery(query.ID)
+	params := tu.CallbackQuery(callbackID)
 
 	if text != "" {
 		params = params.WithText(text)

@@ -17,6 +17,7 @@ type Config struct {
 
 type Cleaner interface {
 	CleanupClosedEvents(ctx context.Context, olderThan time.Duration) (int, error)
+	CleanupFinishedJoinRequests(ctx context.Context, olderThan time.Duration) (int64, error)
 }
 
 type Worker struct {
@@ -51,13 +52,30 @@ func (w *Worker) cleanup(ctx context.Context, c Cleaner) {
 	ctx = logctx.WithOp(ctx, "cleanup")
 
 	deleted, err := c.CleanupClosedEvents(ctx, w.cfg.Retention)
-	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
+	if ctx.Err() != nil {
+		return
+	}
 
+	if err != nil {
 		w.log.ErrorContext(
 			ctx, "cleanup closed events",
+			slog.Any("err", err),
+		)
+	} else {
+		w.log.InfoContext(
+			ctx, "cleanup done",
+			slog.Int("deleted_events", deleted),
+		)
+	}
+
+	requests, err := c.CleanupFinishedJoinRequests(ctx, w.cfg.Retention)
+	if ctx.Err() != nil {
+		return
+	}
+
+	if err != nil {
+		w.log.ErrorContext(
+			ctx, "cleanup finished join requests",
 			slog.Any("err", err),
 		)
 
@@ -65,7 +83,7 @@ func (w *Worker) cleanup(ctx context.Context, c Cleaner) {
 	}
 
 	w.log.InfoContext(
-		ctx, "cleanup done",
-		slog.Int("deleted_events", deleted),
+		ctx, "join requests cleanup done",
+		slog.Int64("deleted_requests", requests),
 	)
 }
