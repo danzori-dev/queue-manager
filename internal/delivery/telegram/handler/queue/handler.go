@@ -7,6 +7,7 @@ import (
 	"github.com/mymmrac/telego"
 	th "github.com/mymmrac/telego/telegohandler"
 
+	appqueue "github.com/danzori-dev/queue-manager/internal/application/queue"
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/callback"
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/command"
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/confirm"
@@ -85,6 +86,25 @@ func (h *Handler) Create(ctx *th.Context, msg telego.Message) error {
 	return h.reply.SendHTML(ctx, msg, texts.EventCreated)
 }
 
+func (h *Handler) AnswerJoin(ctx context.Context, callbackID string, result *appqueue.JoinResult, reason error) error {
+	var text string
+
+	switch {
+	case reason != nil:
+		message, err := errorText(reason)
+		if err != nil {
+			message = texts.InternalError
+		}
+
+		text = message
+
+	case result != nil:
+		text = joinPositionText(*result)
+	}
+
+	return h.reply.AnswerByID(ctx, callbackID, text)
+}
+
 func (h *Handler) Callback(ctx *th.Context, query telego.CallbackQuery) error {
 	action, err := callback.ParseAction(query.Data)
 	if err != nil {
@@ -117,16 +137,12 @@ func (h *Handler) Callback(ctx *th.Context, query telego.CallbackQuery) error {
 }
 
 func (h *Handler) join(ctx context.Context, eventID int64, user telego.User) (string, error) {
-	res, err := h.queues.Join(ctx, eventID, user.ID, user.Username)
+	result, err := h.queues.Join(ctx, eventID, user.ID, user.Username)
 	if err != nil {
 		return errorText(err)
 	}
 
-	if res.Already {
-		return texts.AlreadyInQueue(res.Position), nil
-	}
-
-	return texts.JoinedQueue(res.Position), nil
+	return joinPositionText(result), nil
 }
 
 func (h *Handler) leave(ctx context.Context, eventID, userID int64) (string, error) {
@@ -155,8 +171,22 @@ func (h *Handler) skip(ctx context.Context, eventID, userID int64) (string, erro
 	return texts.Skipped(position), nil
 }
 
+func joinPositionText(result appqueue.JoinResult) string {
+	if result.Already {
+		return texts.AlreadyInQueue(result.Position)
+	}
+
+	return texts.JoinedQueue(result.Position)
+}
+
 func errorText(err error) (string, error) {
 	switch {
+	case errors.Is(err, access.ErrNotWhitelisted):
+		return texts.NotWhitelisted, nil
+
+	case errors.Is(err, access.ErrRateLimited):
+		return texts.TooManyRequests, nil
+
 	case errors.Is(err, domain.ErrEventClosed):
 		return texts.QueueClosed, nil
 
