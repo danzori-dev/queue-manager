@@ -119,7 +119,7 @@ func (r *EntryRepository) ApplyJoinRequest(ctx context.Context, req queue.JoinRe
 
 	err := r.txManager.Do(
 		ctx, func(ctx context.Context) error {
-			status := "applied"
+			status := domain.JoinRequestApplied
 
 			added, err := r.AddToOpenEvent(ctx, req.EventID, req.UserID, req.Username)
 			if err != nil {
@@ -127,7 +127,7 @@ func (r *EntryRepository) ApplyJoinRequest(ctx context.Context, req queue.JoinRe
 					return err
 				}
 
-				status = "failed"
+				status = domain.JoinRequestFailed
 				rejection = err
 			} else {
 				position, err := r.Position(ctx, req.EventID, req.UserID)
@@ -192,7 +192,7 @@ func (r *EntryRepository) FailJoinRequest(ctx context.Context, seq int64) (bool,
 	return affected == 1, nil
 }
 
-func (r *EntryRepository) JoinRequestStatus(ctx context.Context, seq int64) (string, error) {
+func (r *EntryRepository) JoinRequestStatus(ctx context.Context, seq int64) (domain.JoinRequestStatus, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
@@ -204,7 +204,7 @@ func (r *EntryRepository) JoinRequestStatus(ctx context.Context, seq int64) (str
 		WHERE seq = ?
 	`
 
-	var status string
+	var status domain.JoinRequestStatus
 	if err := db.QueryRowContext(ctx, query, seq).Scan(&status); err != nil {
 		return "", fmt.Errorf("query join request status: %w", err)
 	}
