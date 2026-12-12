@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const minJoinRetention = 24 * time.Hour
+
 func (s *Service) CleanupClosedEvents(ctx context.Context, olderThan time.Duration) (int, error) {
 	deleted, err := s.events.DeleteClosedBefore(ctx, time.Now().Add(-olderThan))
 	if err != nil {
@@ -22,4 +24,15 @@ func (s *Service) CleanupClosedEvents(ctx context.Context, olderThan time.Durati
 	}
 
 	return len(deleted), nil
+}
+
+func (s *Service) CleanupFinishedJoinRequests(ctx context.Context, olderThan time.Duration) (int64, error) {
+	retention := max(olderThan, minJoinRetention)
+
+	deleted, err := s.entries.DeleteFinishedJoinRequestsBefore(ctx, time.Now().Add(-retention))
+	if err != nil {
+		return 0, fmt.Errorf("cleanup finished join requests: %w", err)
+	}
+
+	return deleted, nil
 }

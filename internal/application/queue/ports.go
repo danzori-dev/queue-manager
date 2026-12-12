@@ -33,6 +33,7 @@ type EntryRepository interface {
 	Prepend(ctx context.Context, fromID, toID int64, fromPos int, expected [][]int64) (int, error)
 	SwapSortKeys(ctx context.Context, eventID, userA, userB int64) error
 	JoinPlace(ctx context.Context, eventID, userID int64, username string, partnerID int64) error
+	DeleteFinishedJoinRequestsBefore(ctx context.Context, before time.Time) (int64, error)
 }
 
 type TargetRepository interface {

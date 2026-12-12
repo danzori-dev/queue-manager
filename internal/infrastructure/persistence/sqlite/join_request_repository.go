@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	trmsql "github.com/avito-tech/go-transaction-manager/drivers/sql/v2"
 
@@ -210,4 +211,29 @@ func (r *EntryRepository) JoinRequestStatus(ctx context.Context, seq int64) (dom
 	}
 
 	return status, nil
+}
+
+func (r *EntryRepository) DeleteFinishedJoinRequestsBefore(ctx context.Context, before time.Time) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	db := trmsql.DefaultCtxGetter.DefaultTrOrDB(ctx, r.db)
+
+	const query = `
+		DELETE FROM join_requests
+		WHERE status IN ('applied', 'failed') 
+		  AND finished_at < ?
+	`
+
+	result, err := db.ExecContext(ctx, query, before.Unix())
+	if err != nil {
+		return 0, fmt.Errorf("delete finished join requests: %w", err)
+	}
+
+	deleted, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count deleted join requests: %w", err)
+	}
+
+	return deleted, nil
 }
