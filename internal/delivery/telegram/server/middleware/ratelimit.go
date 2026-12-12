@@ -20,47 +20,63 @@ type RateLimitConfig struct {
 	Interval time.Duration
 }
 
-func RateLimit(student, admin RateLimitConfig, bot *telego.Bot, apiTimeout time.Duration, log *slog.Logger) th.Handler {
-	var (
-		mu       sync.Mutex
-		limiters = map[access.Role]map[int64]*rate.Limiter{
+type Limiter struct {
+	student RateLimitConfig
+	admin   RateLimitConfig
+
+	mu       sync.Mutex
+	limiters map[access.Role]map[int64]*rate.Limiter
+}
+
+func NewLimiter(student, admin RateLimitConfig) *Limiter {
+	return &Limiter{
+		student: student,
+		admin:   admin,
+		limiters: map[access.Role]map[int64]*rate.Limiter{
 			access.RoleStudent: {},
 			access.RoleAdmin:   {},
-		}
-	)
+		},
+	}
+}
 
-	allow := func(userID int64, role access.Role) bool {
-		cfg, byUser := student, limiters[access.RoleStudent]
-
-		if role.AtLeast(access.RoleAdmin) {
-			cfg, byUser = admin, limiters[access.RoleAdmin]
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		limiter, ok := byUser[userID]
-		if !ok {
-			limiter = rate.NewLimiter(rate.Every(cfg.Interval), cfg.Burst)
-			byUser[userID] = limiter
-		}
-
-		return limiter.Allow()
+func (l *Limiter) Allow(userID int64, role access.Role) bool {
+	if role.AtLeast(access.RoleOwner) {
+		return true
 	}
 
+	cfg, bucket := l.student, access.RoleStudent
+
+	if role.AtLeast(access.RoleAdmin) {
+		cfg, bucket = l.admin, access.RoleAdmin
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	byUser := l.limiters[bucket]
+
+	limiter, ok := byUser[userID]
+	if !ok {
+		limiter = rate.NewLimiter(rate.Every(cfg.Interval), cfg.Burst)
+		byUser[userID] = limiter
+	}
+
+	return limiter.Allow()
+}
+
+func RateLimit(limiter *Limiter, bot *telego.Bot, apiTimeout time.Duration, log *slog.Logger) th.Handler {
 	return func(ctx *th.Context, update telego.Update) error {
 		if msg := update.Message; msg != nil && msg.Chat.Type != telego.ChatTypePrivate && !th.CommandRegexp.MatchString(msg.Text) {
 			return ctx.Next(update)
 		}
 
 		userID := extractUserID(update)
-		role := RoleFromContext(ctx)
-
-		if userID == 0 || update.MyChatMember != nil || role.AtLeast(access.RoleOwner) {
+		if userID == 0 || update.MyChatMember != nil {
 			return ctx.Next(update)
 		}
 
-		if allow(userID, role) {
+		role := RoleFromContext(ctx)
+		if limiter.Allow(userID, role) {
 			return ctx.Next(update)
 		}
 

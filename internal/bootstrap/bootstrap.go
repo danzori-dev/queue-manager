@@ -207,6 +207,17 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		},
 	)
 
+	limiter := middleware.NewLimiter(
+		middleware.RateLimitConfig{
+			Burst:    cfg.RateLimit.Student.Burst,
+			Interval: cfg.RateLimit.Student.Interval,
+		},
+		middleware.RateLimitConfig{
+			Burst:    cfg.RateLimit.Admin.Burst,
+			Interval: cfg.RateLimit.Admin.Interval,
+		},
+	)
+
 	srv := server.New(
 		bot,
 		server.Config{
@@ -242,18 +253,9 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 				),
 				RoleResolver: adminSvc,
 				Students:     studentSvc,
-				RateLimit: server.RateLimit{
-					Student: middleware.RateLimitConfig{
-						Burst:    cfg.RateLimit.Student.Burst,
-						Interval: cfg.RateLimit.Student.Interval,
-					},
-					Admin: middleware.RateLimitConfig{
-						Burst:    cfg.RateLimit.Admin.Burst,
-						Interval: cfg.RateLimit.Admin.Interval,
-					},
-				},
-				APITimeout: cfg.Telegram.APITimeout,
-				Log:        log,
+				Limiter:      limiter,
+				APITimeout:   cfg.Telegram.APITimeout,
+				Log:          log,
 			},
 		),
 		log,

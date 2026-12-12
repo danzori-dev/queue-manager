@@ -19,6 +19,17 @@ type StudentLookup interface {
 	Name(userID int64) (string, bool)
 }
 
+func ResolveRole(resolver RoleResolver, students StudentLookup, userID int64) access.Role {
+	role := resolver.RoleOf(userID)
+	if role == access.RoleOutsider {
+		if _, ok := students.Name(userID); ok {
+			return access.RoleStudent
+		}
+	}
+
+	return role
+}
+
 func Roles(resolver RoleResolver, students StudentLookup) th.Handler {
 	return func(ctx *th.Context, update telego.Update) error {
 		userID := extractUserID(update)
@@ -26,13 +37,7 @@ func Roles(resolver RoleResolver, students StudentLookup) th.Handler {
 			return ctx.Next(update)
 		}
 
-		role := resolver.RoleOf(userID)
-		if role == access.RoleOutsider {
-			if _, ok := students.Name(userID); ok {
-				role = access.RoleStudent
-			}
-		}
-
+		role := ResolveRole(resolver, students, userID)
 		stdCtx := context.WithValue(ctx, roleCtxKey{}, role)
 
 		return ctx.WithContext(stdCtx).Next(update)
@@ -49,7 +54,7 @@ func RoleFromContext(ctx context.Context) access.Role {
 
 func extractUserID(update telego.Update) int64 {
 	switch {
-	case update.Message != nil:
+	case update.Message != nil && update.Message.From != nil:
 		return update.Message.From.ID
 
 	case update.CallbackQuery != nil:
