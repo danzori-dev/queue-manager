@@ -56,16 +56,6 @@ func (w *Worker) Enqueue(ctx context.Context, req queue.NewJoinRequest) error {
 	return w.notifyEvent(ctx, req.EventID)
 }
 
-func (w *Worker) notifyEvent(ctx context.Context, eventID int64) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-
-	case w.notify <- eventID:
-		return nil
-	}
-}
-
 func (w *Worker) Run(ctx context.Context) error {
 	defer w.wg.Wait()
 
@@ -103,6 +93,16 @@ func (w *Worker) Run(ctx context.Context) error {
 
 			delete(active, eventID)
 		}
+	}
+}
+
+func (w *Worker) notifyEvent(ctx context.Context, eventID int64) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+
+	case w.notify <- eventID:
+		return nil
 	}
 }
 

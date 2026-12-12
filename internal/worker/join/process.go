@@ -30,6 +30,7 @@ func (w *Worker) process(ctx context.Context, req queue.JoinRequest) (Outcome, e
 		result, finalized, err := w.repo.ApplyJoinRequest(ctx, req)
 		if finalized {
 			if err != nil {
+				//nolint:nilerr // A committed rejection is reported through Outcome.Reason.
 				return Outcome{
 					Status: domain.JoinRequestFailed,
 					Reason: err,
@@ -133,6 +134,8 @@ func (w *Worker) resolve(ctx context.Context, seq int64, cause error) (Outcome, 
 						Reason: cause,
 					}, nil
 				}
+
+			default:
 			}
 		}
 

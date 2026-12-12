@@ -100,6 +100,8 @@ func (h *Handler) AnswerJoin(ctx context.Context, callbackID string, result *app
 
 	case result != nil:
 		text = joinPositionText(*result)
+
+	default:
 	}
 
 	return h.reply.AnswerByID(ctx, callbackID, text)

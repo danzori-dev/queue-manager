@@ -45,6 +45,8 @@ func newJoinWorker(d joinDeps) *join.Worker {
 
 			case !outcome.Result.Already:
 				d.Queues.OnParticipantJoined(ctx, req.EventID, req.UserID, outcome.Result.Position)
+
+			default:
 			}
 		}
 
