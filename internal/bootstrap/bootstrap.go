@@ -23,11 +23,14 @@ import (
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/server"
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/server/middleware"
 	"github.com/danzori-dev/queue-manager/internal/delivery/telegram/texts"
+	"github.com/danzori-dev/queue-manager/internal/domain/access"
+	domain "github.com/danzori-dev/queue-manager/internal/domain/queue"
 	"github.com/danzori-dev/queue-manager/internal/infrastructure/cache/memory"
 	"github.com/danzori-dev/queue-manager/internal/infrastructure/client/telegram"
 	logger "github.com/danzori-dev/queue-manager/internal/infrastructure/observability/logger/slog"
 	"github.com/danzori-dev/queue-manager/internal/infrastructure/persistence/sqlite"
 	"github.com/danzori-dev/queue-manager/internal/worker/cleaner"
+	"github.com/danzori-dev/queue-manager/internal/worker/join"
 	"github.com/danzori-dev/queue-manager/internal/worker/scheduler"
 )
 
@@ -207,6 +210,21 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		},
 	)
 
+	handlers := handler.New(
+		handler.Deps{
+			Bot:        bot,
+			APITimeout: cfg.Telegram.APITimeout,
+			Version:    version(),
+			Log:        log,
+			Admins:     adminSvc,
+			Queues:     queueSvc,
+			Students:   studentSvc,
+			Swaps:      queueSvc,
+			Invites:    queueSvc,
+			Activity:   activityJournal,
+		},
+	)
+
 	limiter := middleware.NewLimiter(
 		middleware.RateLimitConfig{
 			Burst:    cfg.RateLimit.Student.Burst,
@@ -215,6 +233,46 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		middleware.RateLimitConfig{
 			Burst:    cfg.RateLimit.Admin.Burst,
 			Interval: cfg.RateLimit.Admin.Interval,
+		},
+	)
+
+	joinWorker := join.New(
+		join.Deps{
+			Repo: entryRepo,
+			Check: func(userID int64) error {
+				role := middleware.ResolveRole(adminSvc, studentSvc, userID)
+				if !role.AtLeast(access.RoleStudent) {
+					return access.ErrNotWhitelisted
+				}
+
+				if !limiter.Allow(userID, role) {
+					return access.ErrRateLimited
+				}
+
+				return nil
+			},
+			After: func(ctx context.Context, req queue.JoinRequest, outcome join.Outcome) {
+				if outcome.Status == domain.JoinRequestApplied {
+					switch {
+					case outcome.Result == nil:
+						renderScheduler.Schedule(req.EventID)
+
+					case !outcome.Result.Already:
+						queueSvc.OnParticipantJoined(ctx, req.EventID, req.UserID, outcome.Result.Position)
+					}
+				}
+
+				err := handlers.Queue.AnswerJoin(ctx, req.CallbackQueryID, outcome.Result, outcome.Reason)
+				if err != nil && ctx.Err() == nil {
+					log.WarnContext(
+						ctx, "answer join callback",
+						slog.Int64("seq", req.Seq),
+						slog.Int64("event_id", req.EventID),
+						slog.Any("err", err),
+					)
+				}
+			},
+			Log: log,
 		},
 	)
 
@@ -236,21 +294,8 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		//nolint:contextcheck // ctx comes from each update
 		server.RegisterRoutes(
 			server.RouteParams{
-				Bot: bot,
-				Handlers: handler.New(
-					handler.Deps{
-						Bot:        bot,
-						APITimeout: cfg.Telegram.APITimeout,
-						Version:    version(),
-						Log:        log,
-						Admins:     adminSvc,
-						Queues:     queueSvc,
-						Students:   studentSvc,
-						Swaps:      queueSvc,
-						Invites:    queueSvc,
-						Activity:   activityJournal,
-					},
-				),
+				Bot:          bot,
+				Handlers:     handlers,
 				RoleResolver: adminSvc,
 				Students:     studentSvc,
 				Limiter:      limiter,
@@ -258,6 +303,7 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 				Log:          log,
 			},
 		),
+		joinWorker,
 		log,
 	)
 
@@ -277,6 +323,14 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 			return renderScheduler.Run(ctx, queueSvc)
 		},
 	)
+
+	if server.Mode(cfg.Telegram.Mode) == server.ModePolling {
+		g.Go(
+			func() error {
+				return joinWorker.Run(ctx)
+			},
+		)
+	}
 
 	g.Go(
 		func() error {
