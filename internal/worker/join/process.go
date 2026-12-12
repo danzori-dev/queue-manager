@@ -89,7 +89,7 @@ func (w *Worker) fail(ctx context.Context, seq int64, cause error) (Outcome, err
 		}, nil
 	}
 
-	if ctx.Err != nil {
+	if ctx.Err() != nil {
 		return Outcome{}, ctx.Err()
 	}
 
