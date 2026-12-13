@@ -21,6 +21,8 @@ import (
 	domain "github.com/danzori-dev/queue-manager/internal/domain/queue"
 )
 
+const expiredCallbackText = "query is too old and response timeout expired"
+
 type Handler struct {
 	reply    *reply.Replier
 	queues   QueueService
@@ -110,9 +112,7 @@ func (h *Handler) AnswerJoin(ctx context.Context, callbackID string, result *app
 	err := h.reply.AnswerByID(ctx, callbackID, text)
 
 	apiErr, ok := errors.AsType[*ta.Error](err)
-	if ok && apiErr.ErrorCode == http.StatusBadRequest &&
-		strings.Contains(apiErr.Description, "query is too old and response timeout expired") {
-
+	if ok && apiErr.ErrorCode == http.StatusBadRequest && strings.Contains(apiErr.Description, expiredCallbackText) {
 		return nil
 	}
 

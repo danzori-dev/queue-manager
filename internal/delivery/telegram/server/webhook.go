@@ -54,6 +54,7 @@ func (s *Server) runWebhook(parent context.Context) error {
 	ctx, cancel := context.WithCancelCause(parent)
 
 	var wg sync.WaitGroup
+
 	defer func() {
 		cancel(nil)
 		wg.Wait()
@@ -88,6 +89,7 @@ func (s *Server) runWebhook(parent context.Context) error {
 			SecretToken:    secret,
 		},
 	)
+
 	cancelSet()
 
 	if err != nil {
