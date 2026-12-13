@@ -294,13 +294,11 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger, notifier *tel
 		},
 	)
 
-	if server.Mode(cfg.Telegram.Mode) == server.ModePolling {
-		g.Go(
-			func() error {
-				return joinWorker.Run(ctx)
-			},
-		)
-	}
+	g.Go(
+		func() error {
+			return joinWorker.Run(ctx)
+		},
+	)
 
 	g.Go(
 		func() error {
