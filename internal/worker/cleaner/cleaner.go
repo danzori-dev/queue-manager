@@ -2,6 +2,7 @@ package cleaner
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -51,31 +52,19 @@ func (w *Worker) Run(ctx context.Context, c Cleaner) error {
 func (w *Worker) cleanup(ctx context.Context, c Cleaner) {
 	ctx = logctx.WithOp(ctx, "cleanup")
 
-	deleted, err := c.CleanupClosedEvents(ctx, w.cfg.Retention)
+	deletedEvents, eventsErr := c.CleanupClosedEvents(ctx, w.cfg.Retention)
 	if ctx.Err() != nil {
 		return
 	}
 
-	if err != nil {
-		w.log.ErrorContext(
-			ctx, "cleanup closed events",
-			slog.Any("err", err),
-		)
-	} else {
-		w.log.InfoContext(
-			ctx, "cleanup done",
-			slog.Int("deleted_events", deleted),
-		)
-	}
-
-	requests, err := c.CleanupFinishedJoinRequests(ctx, w.cfg.Retention)
+	deletedRequests, requestsErr := c.CleanupFinishedJoinRequests(ctx, w.cfg.Retention)
 	if ctx.Err() != nil {
 		return
 	}
 
-	if err != nil {
+	if err := errors.Join(eventsErr, requestsErr); err != nil {
 		w.log.ErrorContext(
-			ctx, "cleanup finished join requests",
+			ctx, "cleanup failed",
 			slog.Any("err", err),
 		)
 
@@ -83,7 +72,8 @@ func (w *Worker) cleanup(ctx context.Context, c Cleaner) {
 	}
 
 	w.log.InfoContext(
-		ctx, "join requests cleanup done",
-		slog.Int64("deleted_requests", requests),
+		ctx, "cleanup done",
+		slog.Int("deleted_events", deletedEvents),
+		slog.Int64("deleted_requests", deletedRequests),
 	)
 }
