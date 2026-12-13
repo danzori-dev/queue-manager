@@ -3,8 +3,11 @@ package queue
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 
 	"github.com/mymmrac/telego"
+	ta "github.com/mymmrac/telego/telegoapi"
 	th "github.com/mymmrac/telego/telegohandler"
 
 	appqueue "github.com/danzori-dev/queue-manager/internal/application/queue"
@@ -104,7 +107,16 @@ func (h *Handler) AnswerJoin(ctx context.Context, callbackID string, result *app
 	default:
 	}
 
-	return h.reply.AnswerByID(ctx, callbackID, text)
+	err := h.reply.AnswerByID(ctx, callbackID, text)
+
+	apiErr, ok := errors.AsType[*ta.Error](err)
+	if ok && apiErr.ErrorCode == http.StatusBadRequest &&
+		strings.Contains(apiErr.Description, "query is too old and response timeout expired") {
+
+		return nil
+	}
+
+	return err
 }
 
 func (h *Handler) Callback(ctx *th.Context, query telego.CallbackQuery) error {
