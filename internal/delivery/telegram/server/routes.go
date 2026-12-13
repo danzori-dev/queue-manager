@@ -45,7 +45,7 @@ func RegisterRoutes(p RouteParams) Register {
 		private.HandleMessage(p.Handlers.Queue.Create, th.CommandEqual("new"))
 		bh.HandleCallbackQuery(
 			p.Handlers.Queue.Callback, th.AnyCallbackQueryWithMessage(),
-			actions(callback.ActionJoin, callback.ActionLeave, callback.ActionSkip),
+			actions(callback.ActionLeave, callback.ActionSkip),
 		)
 
 		private.HandleMessage(p.Handlers.Menu.Events, th.CommandEqual("events"))
